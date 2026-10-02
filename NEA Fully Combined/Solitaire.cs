@@ -47,9 +47,7 @@ namespace NEA_Fully_Combined
                     testDeck.SetPosition(i);
                     passDeck.Add(testDeck.GetCard((i - 1)));
                 } //Gives each card in the deck their 'position' while making a seperate deck which can be passed into the solver
-                DiscardPile.Clear();
-                DiscardPile.Add(testDeck.GetCard(35));
-                if (Solver(passDeck, DiscardPile) == true)
+                if (Solver(passDeck) == true)
                 { //If it is solvable then break out the loop
                     break;
                 }
@@ -400,180 +398,117 @@ namespace NEA_Fully_Combined
                 return "Above/Below";
             }
         }
-        static bool Solver(List<Card> passedDeck, List<Card> DiscardPile) //Passed in a seperate deck so getting rid of cards would not affect the actual deck
-        {
-            Deck solverDeck = new Deck();
-            solverDeck.SetDeck(passedDeck);
-            MadeStack madeStack = new MadeStack();
-            madeStack.SetStack();
-            Vertex vertex = new Vertex();
-            List<Vertex> vertices = new List<Vertex>(); //A list of every single Vertex made to find if there are exact replicas
-            List<int> options = new List<int>();
-            int Discarded = DiscardPile.Count();
-            vertex = CreateVertex(0, GetOptionsProgram(DiscardPile, solverDeck, Discarded), solverDeck.GetCard(35)); //The original card on the discard pile
-            vertices.Add(vertex);
-            madeStack.Push(vertex);
-            int OptionsTrue = 0;
+        static bool NextToEachOther(int first, int second)
+        { //Cards are one apart, Ace is both high and low so Ace (1) and King (13) are also next to each other
+            int difference = Math.Abs(first - second);
+            return difference == 1 || difference == 12;
+        }
+        static long StateKey(int[] taken, int drawn, int topCard)
+        { //Packs a position in the game into a single number so it can be stored and looked up quickly
+            long key = 0;
+            for (int i = 0; i < 7; i++)
+            {
+                key = key * 6 + taken[i];
+            }
+            return (key * 17 + drawn) * 14 + topCard;
+        }
+        static bool Solver(List<Card> passedDeck)
+        { //Depth first search. A game is solvable if every card in the deck can be put onto the discard pile.
+            //The 35 board cards are 7 columns of 5, only the bottom card left in a column can be played (see ValidMove) so a position is
+            //just how many cards have been taken from each column, how many cards have been drawn, and the number on top of the discard pile.
+            const int NodeLimit = 2000; //Gives up on a deal that takes too long, it is quicker to shuffle again than to keep searching it
+            int[] ranks = new int[52];
+            for (int i = 0; i < 52; i++)
+            {
+                ranks[i] = LetterToNum(passedDeck[i].GetNum());
+            }
+            int[] taken = new int[7]; //Cards taken from each column so far, columns are emptied from the bottom row upwards
+            int drawn = 0; //Cards drawn from the draw pile so far
+            int topCard = ranks[35]; //Number on top of the discard pile, the game starts with deck card 35 on it
+            HashSet<long> deadEnds = new HashSet<long>(); //Positions already shown to have no way of finishing
+            int[][] options = new int[52][]; //Moves that can be made at each depth, a column number or -1 for the draw pile
+            int[] optionCount = new int[52];
+            int[] optionNext = new int[52]; //Next option to try at each depth
+            int[] moveMade = new int[52]; //Move that was made at each depth so it can be undone
+            int[] topBefore = new int[52];
+            for (int i = 0; i < 52; i++)
+            {
+                options[i] = new int[8];
+            }
+            int depth = 0;
+            int nodes = 0;
+            FindOptions(options[0], out optionCount[0], ranks, taken, drawn, topCard);
             while (true)
             {
-                List<int> PossibleOptions = madeStack.Peek().GetOptions();
-                vertices[vertices.Count() - 1].SetVisited(true); //Sets the latest visited vertex as true
-                while (true)
+                if (depth == 51)
+                { //Every card apart from the starting one has been played
+                    return true;
+                }
+                if (optionNext[depth] < optionCount[depth])
                 {
-                    if (madeStack.Peek().GetParent() == 0 && OptionsTrue == madeStack.Peek().GetOptions().Count())
-                    { //If it is the first card on the discard pile and it has no other unvisited options then end the loop
-                        break;
-                    }
-                    else if (PossibleOptions.Count() == OptionsTrue)
+                    int move = options[depth][optionNext[depth]];
+                    optionNext[depth]++;
+                    int newTop;
+                    if (move >= 0)
                     {
-                        OptionsTrue = 0;
-                        vertex = madeStack.Pop();
-                        if (vertex.GetCard().GetPosition() > 35)
-                        { //Adds draw pile card back onto the draw pile
-                            solverDeck.AddCard(36, vertex.GetCard());
-                        }
-                        DiscardPile.RemoveAt(DiscardPile.Count() - 1);
-                        PossibleOptions = madeStack.Peek().GetOptions();
-                        foreach (int option in PossibleOptions)
-                        { //Creates vertices for every option
-                            Vertex vertex1 = new Vertex();
-                            if (option > 35)
-                            {
-                                DiscardPile.Add(solverDeck.GetCard(36));
-                                Discarded = DiscardPile.Count();
-                                Card VertexCard = solverDeck.GetCard(36);
-                                solverDeck.RemoveCard(36);
-                                vertex1 = CreateVertex(vertex.GetParent(), GetOptionsProgram(DiscardPile, solverDeck, Discarded), VertexCard);
-                                DiscardPile.RemoveAt(DiscardPile.Count() - 1);
-                                Discarded = DiscardPile.Count();
-                                solverDeck.AddCard(36, vertex1.GetCard());
-                            }
-                            else
-                            {
-                                DiscardPile.Add(solverDeck.GetCard(option - 1));
-                                Discarded = DiscardPile.Count();
-                                vertex1 = CreateVertex(vertex.GetParent(), GetOptionsProgram(DiscardPile, solverDeck, Discarded), solverDeck.GetCard(option - 1));
-                                DiscardPile.RemoveAt(DiscardPile.Count() - 1);
-                                Discarded = DiscardPile.Count();
-                            }
-                            vertex1.SetVisited(true);
-
-                            //Sees if the created vertex has already been visited via the same pathway
-                            bool invertex = CompareVertex(vertices, vertex1);
-                            if (invertex == true)
-                            {
-                                OptionsTrue++;
-                            }
-                            else
-                            {
-                                break;
-                            }
-                        }
+                        newTop = ranks[(4 - taken[move]) * 7 + move];
+                        taken[move]++;
                     }
                     else
                     {
-                        break;
+                        newTop = ranks[36 + drawn];
+                        drawn++;
                     }
-
-                }
-                if (madeStack.Peek().GetParent() == 0 && OptionsTrue == madeStack.Peek().GetOptions().Count())
-                {
-                    break;
-                }
-
-                // Adds the next card onto the stack
-                int parent = madeStack.Peek().GetCard().GetPosition(); //Stack operation
-                Card vertexCard = new Card();
-                if (PossibleOptions[OptionsTrue] > 35)
-                {
-                    vertexCard = solverDeck.GetCard(36);
-                    DiscardPile.Add(solverDeck.GetCard(36));
-                    solverDeck.RemoveCard(36);
+                    if (deadEnds.Contains(StateKey(taken, drawn, newTop)) == true)
+                    { //Been here before and it went nowhere so undo the move
+                        if (move >= 0) { taken[move]--; } else { drawn--; }
+                        continue;
+                    }
+                    nodes++;
+                    if (nodes > NodeLimit)
+                    {
+                        return false;
+                    }
+                    moveMade[depth] = move;
+                    topBefore[depth] = topCard;
+                    topCard = newTop;
+                    depth++;
+                    optionNext[depth] = 0;
+                    FindOptions(options[depth], out optionCount[depth], ranks, taken, drawn, topCard);
                 }
                 else
-                {
-                    vertexCard = solverDeck.GetCard(PossibleOptions[OptionsTrue] - 1);
-                    DiscardPile.Add(solverDeck.GetCard(PossibleOptions[OptionsTrue] - 1));
-                }
-                Discarded = DiscardPile.Count();
-                Vertex vertexNew = new Vertex();
-                vertexNew = CreateVertex(parent, GetOptionsProgram(DiscardPile, solverDeck, Discarded), vertexCard);
-                vertices.Add(vertexNew);
-                madeStack.Push(vertexNew); //Stack operation
-                if (madeStack.Count() == 52) //If every card has been added to the stack then it is solvable
-                {
-                    return true;
-                }
-                OptionsTrue = 0;
-            }
-            return false;
-        }
-        static List<int> GetOptionsProgram(List<Card> DiscardPile, Deck deck, int Discarded)
-        { //Gets all of the options that the card has avaliable
-            List<int> GotOptions = new List<int>();
-            for (int i = 1; i < 53; i++) //Loops through every card in the deck to see if it is an option
-            {
-                if (ValidMove(i, DiscardPile, deck, Discarded) == "YAY")
-                {
-                    GotOptions.Add(i);
-                }
-            }
-            return GotOptions;
-        }
-        static Vertex CreateVertex(int Parent, List<int> Options, Card vertexCard)
-        { //Sets all of the Vertex attributes
-            Vertex vertex = new Vertex();
-            vertex.SetVertexCard(vertexCard);
-            vertex.SetvertexParent(Parent);
-            vertex.SetVertexOptions(Options);
-            return vertex;
-        }
-        static bool CompareVertex(List<Vertex> vertices, Vertex vertex1)
-        { //brute force method of checking if there is an exact copy of the new vertex
-            foreach (Vertex x in vertices)
-            {
-                int counter = 0;
-                if (x.GetParent() == vertex1.GetParent())
-                {
-                    counter++;
-                }
-                if (x.GetCard().GetSuit() == vertex1.GetCard().GetSuit())
-                {
-                    counter++;
-                }
-                if (x.GetCard().GetNum() == vertex1.GetCard().GetNum())
-                {
-                    counter++;
-                }
-                if (x.GetCard().GetPosition() == vertex1.GetCard().GetPosition())
-                {
-                    counter++;
-                }
-                if (x.GetVisited() == vertex1.GetVisited())
-                {
-                    counter++;
-                }
-                if (x.GetOptions().Count() == vertex1.GetOptions().Count())
-                {
-                    int x_options = 0;
-                    for (int i = 0; i < x.GetOptions().Count(); i++)
+                { //Nothing left to try from this position so it is a dead end, go back a move
+                    deadEnds.Add(StateKey(taken, drawn, topCard));
+                    if (depth == 0)
                     {
-                        if (x.GetOptions()[i] == vertex1.GetOptions()[i])
-                        {
-                            x_options++;
-                        }
+                        return false;
                     }
-                    if (x_options == x.GetOptions().Count())
+                    depth--;
+                    if (moveMade[depth] >= 0) { taken[moveMade[depth]]--; } else { drawn--; }
+                    topCard = topBefore[depth];
+                }
+            }
+        }
+        static void FindOptions(int[] found, out int count, int[] ranks, int[] taken, int drawn, int topCard)
+        { //Works out every move that can be made from the current position
+            count = 0;
+            //Columns with the most cards left come first as digging them out frees the most cards
+            for (int takenSoFar = 0; takenSoFar < 5; takenSoFar++)
+            {
+                for (int column = 0; column < 7; column++)
+                {
+                    if (taken[column] == takenSoFar && NextToEachOther(topCard, ranks[(4 - takenSoFar) * 7 + column]) == true)
                     {
-                        counter++;
+                        found[count] = column;
+                        count++;
                     }
                 }
-                if (counter == 6)
-                {
-                    return true;
-                }
             }
-            return false;
+            if (drawn < 16)
+            { //The draw pile can always be used while it has cards in it, it is tried last so it is saved for when it is needed
+                found[count] = -1;
+                count++;
+            }
         }
     }
 }
