@@ -39,12 +39,20 @@ namespace NEA_Fully_Combined
         private void SolitaireBTN_Click(object sender, EventArgs e)
         { //Loads Solitaire form
             Solitaire solitaire = new Solitaire();
+            solitaire.FormClosed += new FormClosedEventHandler(GameForm_FormClosed); //Brings this form back when the game is closed
             solitaire.Show();
+            Hide();
         }
         private void MultiplayerBTN_Click(object sender, EventArgs e)
         { //Loads Multiplayer form
             Multiplayer multiplayer = new Multiplayer();
+            multiplayer.FormClosed += new FormClosedEventHandler(GameForm_FormClosed);
             multiplayer.Show();
+            Hide();
+        }
+        private void GameForm_FormClosed(object sender, FormClosedEventArgs e)
+        { //Used by the Back buttons (and the X button) on the game forms
+            Show();
         }
     }
 }

@@ -26,6 +26,12 @@ namespace NEA_Fully_Combined
         PictureCard DiscardPilePic = new PictureCard();
         PictureBox ChosenCard = new PictureBox();
         List<PictureCard> BoardCards = new List<PictureCard>();
+        Button BackBTN = new Button();
+        Label ActionLBL = new Label(); // Banner that says what the opponent is doing
+        bool GameEnded = false; // Stops the game carrying on after the final scores are shown
+        bool PowerBusy = false; // True while a power is being shown so a second click can't run it twice
+        int animationsRunning = 0; // Clicks are ignored while a card is sliding
+        Image cardBackImg;
         Dictionary<int, string> CardDict = new Dictionary<int, string>
             {
                 { 1, "Ace" }, {2, "Two"}, {3, "Three"}, {4, "Four"}, {5, "Five"}, {6, "Six"}, {7, "Seven"}, {8, "Eight"}, {9, "Nine"}, {10, "Ten"}, {11, "Jack"}, {12, "Queen"}, {13, "King"}
@@ -101,10 +107,36 @@ namespace NEA_Fully_Combined
             P4Turn.Text = "Players Turn";
             Controls.Add(P4Turn);
             P4Turn.Hide();
+            BackBTN.Location = new Point(10, 10);
+            BackBTN.Size = new Size(90, 35);
+            BackBTN.BackColor = Color.LightGray;
+            BackBTN.Text = "Back";
+            BackBTN.Click += new EventHandler(BackBTN_Click);
+            Controls.Add(BackBTN);
+            ActionLBL.Location = new Point(180, 262);
+            ActionLBL.Size = new Size(810, 50);
+            ActionLBL.AutoSize = false;
+            ActionLBL.Font = new Font("Segoe UI", 12F, FontStyle.Bold);
+            ActionLBL.TextAlign = ContentAlignment.MiddleCenter;
+            ActionLBL.ForeColor = Color.Black;
+            Controls.Add(ActionLBL);
+            ActionLBL.Hide();
             InitialiseAI();
+        }
+        private void BackBTN_Click(object sender, EventArgs e)
+        { //Closes this form, the main menu form is shown again when this happens
+            Close();
         }
         private void TurnChange()
         {
+            if (IsDisposed || GameEnded) return; //Stops the AI carrying on if the form was closed or the game is over
+            ClearAction();
+            if (cardPos >= testDeck.Count())
+            { //Every card has been drawn so the draw pile has run out and the game is over
+                DrawPilePic.Hide();
+                EndGame("The draw pile has run out!\n\n");
+                return;
+            }
             if (TurnsLeft == 0)
             { // This is done if knock has not been done.
                 if (Turn == NumOfPlayers)
@@ -121,6 +153,7 @@ namespace NEA_Fully_Combined
                 if (TurnsLeft == 1)
                 {
                     EndGame();
+                    return;
                 }
                 else
                 {
@@ -175,8 +208,10 @@ namespace NEA_Fully_Combined
                 AITurn();
             }
         }
-        private void EndGame()
+        private void EndGame(string reason = "")
         {
+            if (IsDisposed) return;
+            GameEnded = true;
             int totalScoreP1 = 0;
             int totalScoreP2 = 0;
             int totalScoreP3 = 0;
@@ -220,7 +255,7 @@ namespace NEA_Fully_Combined
             {
                 P4Pos = "WIN";
             }
-            MessageBox.Show($"Player 1  {totalScoreP1}  {P1Pos}" +
+            MessageBox.Show(reason + $"Player 1  {totalScoreP1}  {P1Pos}" +
                 $"  Player 2  {totalScoreP2}  {P2Pos}" +
                 $"  Player 3  {totalScoreP3}  {P3Pos}" +
                 $"  Player 4  {totalScoreP4}  {P4Pos}");
@@ -339,9 +374,10 @@ namespace NEA_Fully_Combined
         }
         private void Knock_Click(object sender, EventArgs e)
         { //Ends your turn and starts the countdown for number of turns left
-            if (Turn != 1) return;
-            if (BeingMoved == false)
-            {
+            if (Turn != 1 || GameEnded) return;
+            if (animationsRunning > 0) return;
+            if (BeingMoved == false && BetweenClickEvents.Item1 == "" && TurnsLeft == 0)
+            { //Can't knock part way through a turn or when someone has already knocked
                 TurnsLeft = NumOfPlayers;
                 TurnChange();
             }
@@ -363,12 +399,15 @@ namespace NEA_Fully_Combined
                         for (int j = 0; j < BoardCards.Count(); j++)
                         { //Loops through the board cards to find the exact boardcard that the AI knows
                             PictureCard PlayerCard = BoardCards[j];
-                            if (CardDict[LetterToNum(PlayerCard.GetCard().GetNum())] == P2KnownCards[0].Substring(0, P2KnownCards[0].Length - 1) && PlayerCard.GetCard().GetSuit() == P2KnownCards[0].Last().ToString())
+                            if (CardDict[LetterToNum(PlayerCard.GetCard().GetNum())] == P2KnownCards[0].Substring(0, P2KnownCards[0].Length - 1) && PlayerCard.GetCard().GetSuit() == P2KnownCards[0].Last().ToString() && PlayerCard.GetExists() == true)
                             {
                                 if (PlayerCard.GetCard().GetNum() == DiscardPilePic.GetCard().GetNum())
                                 {
                                     //Updates the discard pile adding the card to it
+                                    ShowAction($"Player 2 matched the discard pile with {CardLabel(j, 2)}!", 2);
+                                    Image oldTop = DiscardPilePic.GetPicture().Image;
                                     DiscardPilePic.SetPic(CardDict[LetterToNum(PlayerCard.GetCard().GetNum())], PlayerCard.GetCard().GetSuit());
+                                    FlyToDiscard(PlayerCard.GetPicture().Location, CardBack(), oldTop);
                                     DiscardPilePic.SetCard(PlayerCard.GetCard());
                                     string CardOnDiscard = $"{CardDict[LetterToNum(PlayerCard.GetCard().GetNum())]}{PlayerCard.GetCard().GetSuit()}";
                                     matrixP2.CardOnDiscardPile(CardOnDiscard);
@@ -382,12 +421,17 @@ namespace NEA_Fully_Combined
                                     else
                                     { //Needs to give a card to the player that had the card that matched
                                         PlayerCard.SetExist(false);
-                                        int BoardCardPos = matrixP2.WhatCardToGive(2);
+                                        int BoardCardPos = ValidOwnSlot(matrixP2.WhatCardToGive(2), 2);
+                                        if (BoardCardPos == -1)
+                                        { //Has no cards left to give
+                                            continue;
+                                        }
                                         BoardCards[BoardCardPos].SetExist(false);
                                         Card CopyCard = new Card();
                                         CopyCard = BoardCards[BoardCardPos].GetCard();
                                         BoardCards[j].SetCard(CopyCard);
                                         BoardCards[j].SetExist(true);
+                                        FlyBoardCard(BoardCards[BoardCardPos], BoardCards[j]);
                                         //Updates the matrices
                                         matrixP2.DiscardPileFromMatch(GetPlaceInList(BoardCards[BoardCardPos].GetPicture()).Item2, 2, GetPlaceInList(BoardCards[j].GetPicture()).Item2, BoardCards[j].GetPlayer());
                                         matrixP3.DiscardPileFromMatch(GetPlaceInList(BoardCards[BoardCardPos].GetPicture()).Item2, 2, GetPlaceInList(BoardCards[j].GetPicture()).Item2, BoardCards[j].GetPlayer());
@@ -406,12 +450,15 @@ namespace NEA_Fully_Combined
                         for (int j = 0; j < BoardCards.Count(); j++)
                         {
                             PictureCard PlayerCard = BoardCards[j];
-                            if (CardDict[LetterToNum(PlayerCard.GetCard().GetNum())] == P3KnownCards[0].Substring(0, P3KnownCards[0].Length - 1) && PlayerCard.GetCard().GetSuit() == P3KnownCards[0].Last().ToString())
+                            if (CardDict[LetterToNum(PlayerCard.GetCard().GetNum())] == P3KnownCards[0].Substring(0, P3KnownCards[0].Length - 1) && PlayerCard.GetCard().GetSuit() == P3KnownCards[0].Last().ToString() && PlayerCard.GetExists() == true)
                             {
                                 if (PlayerCard.GetCard().GetNum() == DiscardPilePic.GetCard().GetNum())
                                 {
 
+                                    ShowAction($"Player 3 matched the discard pile with {CardLabel(j, 3)}!", 3);
+                                    Image oldTop = DiscardPilePic.GetPicture().Image;
                                     DiscardPilePic.SetPic(CardDict[LetterToNum(PlayerCard.GetCard().GetNum())], PlayerCard.GetCard().GetSuit());
+                                    FlyToDiscard(PlayerCard.GetPicture().Location, CardBack(), oldTop);
                                     DiscardPilePic.SetCard(PlayerCard.GetCard());
                                     string CardOnDiscard = $"{CardDict[LetterToNum(PlayerCard.GetCard().GetNum())]}{PlayerCard.GetCard().GetSuit()}";
                                     matrixP2.CardOnDiscardPile(CardOnDiscard);
@@ -425,12 +472,17 @@ namespace NEA_Fully_Combined
                                     else
                                     {
                                         PlayerCard.SetExist(false);
-                                        int BoardCardPos = matrixP3.WhatCardToGive(3);
+                                        int BoardCardPos = ValidOwnSlot(matrixP3.WhatCardToGive(3), 3);
+                                        if (BoardCardPos == -1)
+                                        { //Has no cards left to give
+                                            continue;
+                                        }
                                         BoardCards[BoardCardPos].SetExist(false);
                                         Card CopyCard = new Card();
                                         CopyCard = BoardCards[BoardCardPos].GetCard();
                                         BoardCards[j].SetCard(CopyCard);
                                         BoardCards[j].SetExist(true);
+                                        FlyBoardCard(BoardCards[BoardCardPos], BoardCards[j]);
 
                                         matrixP2.DiscardPileFromMatch(GetPlaceInList(BoardCards[BoardCardPos].GetPicture()).Item2, 3, GetPlaceInList(BoardCards[j].GetPicture()).Item2, BoardCards[j].GetPlayer());
                                         matrixP3.DiscardPileFromMatch(GetPlaceInList(BoardCards[BoardCardPos].GetPicture()).Item2, 3, GetPlaceInList(BoardCards[j].GetPicture()).Item2, BoardCards[j].GetPlayer());
@@ -450,12 +502,15 @@ namespace NEA_Fully_Combined
                         for (int j = 0; j < BoardCards.Count(); j++)
                         {
                             PictureCard PlayerCard = BoardCards[j];
-                            if (CardDict[LetterToNum(PlayerCard.GetCard().GetNum())] == P4KnownCards[0].Substring(0, P4KnownCards[0].Length - 1) && PlayerCard.GetCard().GetSuit() == P4KnownCards[0].Last().ToString())
+                            if (CardDict[LetterToNum(PlayerCard.GetCard().GetNum())] == P4KnownCards[0].Substring(0, P4KnownCards[0].Length - 1) && PlayerCard.GetCard().GetSuit() == P4KnownCards[0].Last().ToString() && PlayerCard.GetExists() == true)
                             {
                                 if (PlayerCard.GetCard().GetNum() == DiscardPilePic.GetCard().GetNum())
                                 {
 
+                                    ShowAction($"Player 4 matched the discard pile with {CardLabel(j, 4)}!", 4);
+                                    Image oldTop = DiscardPilePic.GetPicture().Image;
                                     DiscardPilePic.SetPic(CardDict[LetterToNum(PlayerCard.GetCard().GetNum())], PlayerCard.GetCard().GetSuit());
+                                    FlyToDiscard(PlayerCard.GetPicture().Location, CardBack(), oldTop);
                                     DiscardPilePic.SetCard(PlayerCard.GetCard());
                                     string CardOnDiscard = $"{CardDict[LetterToNum(PlayerCard.GetCard().GetNum())]}{PlayerCard.GetCard().GetSuit()}";
                                     matrixP2.CardOnDiscardPile(CardOnDiscard);
@@ -469,12 +524,17 @@ namespace NEA_Fully_Combined
                                     else
                                     {
                                         PlayerCard.SetExist(false);
-                                        int BoardCardPos = matrixP4.WhatCardToGive(4);
+                                        int BoardCardPos = ValidOwnSlot(matrixP4.WhatCardToGive(4), 4);
+                                        if (BoardCardPos == -1)
+                                        { //Has no cards left to give
+                                            continue;
+                                        }
                                         BoardCards[BoardCardPos].SetExist(false);
                                         Card CopyCard = new Card();
                                         CopyCard = BoardCards[BoardCardPos].GetCard();
                                         BoardCards[j].SetCard(CopyCard);
                                         BoardCards[j].SetExist(true);
+                                        FlyBoardCard(BoardCards[BoardCardPos], BoardCards[j]);
 
                                         matrixP2.DiscardPileFromMatch(GetPlaceInList(BoardCards[BoardCardPos].GetPicture()).Item2, 4, GetPlaceInList(BoardCards[j].GetPicture()).Item2, BoardCards[j].GetPlayer());
                                         matrixP3.DiscardPileFromMatch(GetPlaceInList(BoardCards[BoardCardPos].GetPicture()).Item2, 4, GetPlaceInList(BoardCards[j].GetPicture()).Item2, BoardCards[j].GetPlayer());
@@ -489,9 +549,94 @@ namespace NEA_Fully_Combined
                 }
             }
         }
+        private Image CardBack()
+        { //Loads the back of the card once and reuses it
+            if (cardBackImg == null)
+            {
+                cardBackImg = Image.FromFile("CardBack.png");
+            }
+            return cardBackImg;
+        }
+        private Point ChosenSpot()
+        { //Where a picked up card sits. The sliding card is smaller than ChosenCard so it is centred on it
+            return new Point(ChosenCard.Left + 38, ChosenCard.Top + 25);
+        }
+        private void AnimateCard(Image startImage, Image endImage, Point from, Point to, Action onArrive)
+        { //Slides a temporary card from one point to another. If endImage is different to startImage the picture changes half way (a flip).
+            //The real board cards are never moved as GetPlaceInList works out which card is which from their position
+            animationsRunning++;
+            PictureBox flying = new PictureBox();
+            flying.Size = new Size(75, 100);
+            flying.SizeMode = PictureBoxSizeMode.StretchImage;
+            flying.Image = startImage;
+            flying.Location = from;
+            Controls.Add(flying);
+            flying.BringToFront();
+            const int duration = 350; //Milliseconds
+            System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+            System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+            timer.Interval = 15;
+            timer.Tick += (s, args) =>
+            {
+                if (IsDisposed)
+                { //Form was closed part way through
+                    timer.Stop();
+                    timer.Dispose();
+                    return;
+                }
+                double progress = Math.Min(1.0, watch.ElapsedMilliseconds / (double)duration);
+                double eased = 1 - Math.Pow(1 - progress, 3); //Starts fast and slows down as it lands
+                flying.Left = from.X + (int)((to.X - from.X) * eased);
+                flying.Top = from.Y + (int)((to.Y - from.Y) * eased);
+                if (progress >= 0.5 && flying.Image != endImage)
+                {
+                    flying.Image = endImage;
+                }
+                if (progress >= 1.0)
+                {
+                    timer.Stop();
+                    timer.Dispose();
+                    animationsRunning--;
+                    if (onArrive != null)
+                    {
+                        onArrive();
+                    }
+                    Controls.Remove(flying);
+                    flying.Dispose();
+                }
+            };
+            timer.Start();
+        }
+        private void FlyToDiscard(Point from, Image startImage, Image oldTop)
+        { //Call after the discard pile has been updated. The pile keeps showing its old top card until the new one lands. startImage null = same picture as the new top card
+            PictureBox pile = DiscardPilePic.GetPicture();
+            Image newTop = pile.Image;
+            pile.Image = oldTop;
+            AnimateCard(startImage ?? newTop, newTop, from, pile.Location, () => { pile.Image = newTop; });
+        }
+        private void FlyBoardCard(PictureCard from, PictureCard to)
+        { //A face down card slides from one board spot to another. The destination stays hidden until it lands
+            PictureBox destination = to.GetPicture();
+            destination.Hide();
+            AnimateCard(CardBack(), CardBack(), from.GetPicture().Location, destination.Location, () =>
+            {
+                if (to.GetExists() == true)
+                {
+                    destination.Show();
+                }
+            });
+        }
+        private void SwapAnimation(PictureBox first, PictureBox second)
+        { //Two face down cards pass each other as they swap places
+            Point firstPos = first.Location;
+            Point secondPos = second.Location;
+            AnimateCard(CardBack(), CardBack(), firstPos, secondPos, null);
+            AnimateCard(CardBack(), CardBack(), secondPos, firstPos, null);
+        }
         private void DrawPile_Click(object sender, EventArgs e)
         {
-            if (Turn != 1) return;
+            if (Turn != 1 || GameEnded) return;
+            if (animationsRunning > 0) return;
             //Can't use the draw pile if it is not your turn or you have a go to miss
             if (MissGoes > 0)
             {
@@ -499,18 +644,20 @@ namespace NEA_Fully_Combined
                 TurnChange();
                 return;
             }
-            if (BeingMoved == false && BetweenClickEvents.Item1 == "")
+            if (BeingMoved == false && BetweenClickEvents.Item1 == "" && cardPos < testDeck.Count())
             { //If it is the first choice on your go then see what card in on the pile
                 ChosenCard.Image = Image.FromFile($"{CardDict[LetterToNum(testDeck.GetCardNum(cardPos))]}Of{testDeck.GetCardSuit(cardPos)}.png");
                 cardPos++;
-                ChosenCard.Show();
+                ChosenCard.Hide();
+                AnimateCard(CardBack(), ChosenCard.Image, DrawPilePic.Location, ChosenSpot(), () => { ChosenCard.Show(); });
                 BeingMoved = true;
                 CardBeingMoved = "DrawPile";
             }
         }
         private void DiscardPile_Click(object sender, EventArgs e)
         {
-            if (Turn != 1) return;
+            if (Turn != 1 || GameEnded) return;
+            if (animationsRunning > 0) return;
             //Can't use the discard pile if it is not your turn or you have a go to miss
             if (MissGoes > 0)
             {
@@ -520,9 +667,11 @@ namespace NEA_Fully_Combined
             }
             if (BeingMoved == true && CardBeingMoved == "DrawPile")
             { //If you have drawn a card and decide to discard it
+                Image oldTop = DiscardPilePic.GetPicture().Image;
                 DiscardPilePic.SetPicture(500, 365, CardDict[LetterToNum(testDeck.GetCardNum(cardPos - 1))], testDeck.GetCardSuit(cardPos - 1));
                 DiscardPilePic.SetCard(testDeck.GetCard(cardPos - 1));
                 ChosenCard.Hide();
+                FlyToDiscard(ChosenSpot(), null, oldTop);
                 BeingMoved = false;
                 CardBeingMoved = "";
                 string OnDiscard = $"{CardDict[LetterToNum(testDeck.GetCardNum(cardPos - 1))]}{testDeck.GetCardSuit(cardPos - 1)}";
@@ -536,12 +685,14 @@ namespace NEA_Fully_Combined
                 else
                 { //If it has a power then your go continues
                     BetweenClickEvents.Item1 = testDeck.GetCard(cardPos - 1).GetPower();
+                    ShowAction(PowerPrompt(BetweenClickEvents.Item1), 0);
                 }
             }
             else if (BetweenClickEvents.Item1 == "")
             { //If discard pile is the card you want to take
                 ChosenCard.Image = Image.FromFile($"{CardDict[LetterToNum(DiscardPilePic.GetCard().GetNum())]}Of{DiscardPilePic.GetCard().GetSuit()}.png");
-                ChosenCard.Show();
+                ChosenCard.Hide();
+                AnimateCard(ChosenCard.Image, ChosenCard.Image, DiscardPilePic.GetPicture().Location, ChosenSpot(), () => { ChosenCard.Show(); });
                 BeingMoved = true;
                 CardBeingMoved = "DiscardPile";
             }
@@ -552,6 +703,7 @@ namespace NEA_Fully_Combined
         }
         private async void PictureCard_Click(object sender, EventArgs e)
         {
+            if (animationsRunning > 0 || GameEnded || PowerBusy) return;
             if (MissGoes > 0 && Turn == 1)
             { //If it is your turn and you have to miss your go then decrease the amount of goes you miss
                 MissGoes--;
@@ -573,7 +725,9 @@ namespace NEA_Fully_Combined
                 { //Nothing has been clicked previously
                     if (PC.GetCard().GetNum() == DiscardPilePic.GetCard().GetNum())
                     { //If the card that has been clicked is the same value as the discard pile. Matching.
+                        Image oldTop = DiscardPilePic.GetPicture().Image;
                         DiscardPilePic.SetPic(CardDict[LetterToNum(PC.GetCard().GetNum())], PC.GetCard().GetSuit());
+                        FlyToDiscard(PB.Location, CardBack(), oldTop);
                         DiscardPilePic.SetCard(PC.GetCard());
                         int Player = PC.GetPlayer();
                         if (Player == 1)
@@ -603,6 +757,7 @@ namespace NEA_Fully_Combined
                     CopyCard = PC.GetCard();
                     BoardCards[BetweenClickEvents.Item2].SetCard(CopyCard);
                     BoardCards[BetweenClickEvents.Item2].SetExist(true);
+                    FlyBoardCard(PC, BoardCards[BetweenClickEvents.Item2]);
                     matrixP2.DiscardPileFromMatch(PlaceInList.Item2, 1, GetPlaceInList(BoardCards[BetweenClickEvents.Item2].GetPicture()).Item2, BoardCards[BetweenClickEvents.Item2].GetPlayer());
                     matrixP3.DiscardPileFromMatch(PlaceInList.Item2, 1, GetPlaceInList(BoardCards[BetweenClickEvents.Item2].GetPicture()).Item2, BoardCards[BetweenClickEvents.Item2].GetPlayer());
                     matrixP4.DiscardPileFromMatch(PlaceInList.Item2, 1, GetPlaceInList(BoardCards[BetweenClickEvents.Item2].GetPicture()).Item2, BoardCards[BetweenClickEvents.Item2].GetPlayer());
@@ -613,7 +768,9 @@ namespace NEA_Fully_Combined
                 { //If a 7 or 8 was discaded after being drawn
                     ChosenCard.Image = Image.FromFile($"{CardDict[LetterToNum(PC.GetCard().GetNum())]}Of{PC.GetCard().GetSuit()}.png");
                     ChosenCard.Show();
+                    PowerBusy = true;
                     await Task.Delay(2000); //The card will appear on the screen for 2 seconds before going
+                    PowerBusy = false;
                     ChosenCard.Hide();
                     BetweenClickEvents.Item1 = "";
                     TurnChange();
@@ -622,7 +779,9 @@ namespace NEA_Fully_Combined
                 { //Same as above just with an opponents card instead of own
                     ChosenCard.Image = Image.FromFile($"{CardDict[LetterToNum(PC.GetCard().GetNum())]}Of{PC.GetCard().GetSuit()}.png");
                     ChosenCard.Show();
+                    PowerBusy = true;
                     await Task.Delay(2000);
+                    PowerBusy = false;
                     ChosenCard.Hide();
                     BetweenClickEvents.Item1 = "";
                     TurnChange();
@@ -633,13 +792,23 @@ namespace NEA_Fully_Combined
                     //Keeps hold of the place the card is in the list
                     BetweenClickEvents.Item2 = GetPlaceInList(PC.GetPicture()).Item1;
                     BetweenClickEvents.Item1 = "Blind swap any two cards of players 2";
+                    ShowAction("Now pick a card belonging to a different player", 0);
                 }
                 else if (BetweenClickEvents.Item1 == "Blind swap any two cards of players 2")
                 { // Second stage of swapping cards by choosing the second card
+                    if (PC.GetPlayer() == BoardCards[BetweenClickEvents.Item2].GetPlayer())
+                    { //Can't swap two cards that belong to the same player
+                        ShowAction("You can't swap two cards from the same player - pick a card belonging to a different player", 0);
+                        return;
+                    }
+                    ClearAction();
                     PC.GetPicture().BorderStyle = BorderStyle.Fixed3D;
+                    PowerBusy = true;
                     await Task.Delay(2000);
+                    PowerBusy = false;
                     PC.GetPicture().BorderStyle = BorderStyle.None;
                     BoardCards[BetweenClickEvents.Item2].GetPicture().BorderStyle = BorderStyle.None;
+                    SwapAnimation(BoardCards[BetweenClickEvents.Item2].GetPicture(), PC.GetPicture());
                     int SecondCardPlayer = PC.GetPlayer();
                     int FirstCardPlayer = BoardCards[BetweenClickEvents.Item2].GetPlayer();
                     string GivenCard = $"{CardDict[LetterToNum(BoardCards[BetweenClickEvents.Item2].GetCard().GetNum())]}{BoardCards[BetweenClickEvents.Item2].GetCard().GetSuit()}";
@@ -667,15 +836,25 @@ namespace NEA_Fully_Combined
                     ChosenCard.Show();
                     BetweenClickEvents.Item2 = GetPlaceInList(PC.GetPicture()).Item1;
                     BetweenClickEvents.Item1 = "Look at any two cards and swap them 2";
+                    ShowAction("Now pick a card belonging to a different player", 0);
                 }
                 else if (BetweenClickEvents.Item1 == "Look at any two cards and swap them 2")
                 {
+                    if (PC.GetPlayer() == BoardCards[BetweenClickEvents.Item2].GetPlayer())
+                    { //Can't swap two cards that belong to the same player
+                        ShowAction("You can't swap two cards from the same player - pick a card belonging to a different player", 0);
+                        return;
+                    }
+                    ClearAction();
                     PC.GetPicture().BorderStyle = BorderStyle.Fixed3D;
                     ChosenCard.Image = Image.FromFile($"{CardDict[LetterToNum(PC.GetCard().GetNum())]}Of{PC.GetCard().GetSuit()}.png");
+                    PowerBusy = true;
                     await Task.Delay(2000);
+                    PowerBusy = false;
                     ChosenCard.Hide();
                     PC.GetPicture().BorderStyle = BorderStyle.None;
                     BoardCards[BetweenClickEvents.Item2].GetPicture().BorderStyle = BorderStyle.None;
+                    SwapAnimation(BoardCards[BetweenClickEvents.Item2].GetPicture(), PC.GetPicture());
                     int SecondCardPlayer = PC.GetPlayer();
                     int FirstCardPlayer = BoardCards[BetweenClickEvents.Item2].GetPlayer();
                     string GivenCard = $"{CardDict[LetterToNum(BoardCards[BetweenClickEvents.Item2].GetCard().GetNum())]}{BoardCards[BetweenClickEvents.Item2].GetCard().GetSuit()}";
@@ -705,10 +884,15 @@ namespace NEA_Fully_Combined
                     {
                         Card CopyCard = new Card();
                         CopyCard = DiscardPilePic.GetCard();
+                        Image oldTop = DiscardPilePic.GetPicture().Image;
+                        Image takenFace = ChosenCard.Image;
                         DiscardPilePic.SetPicture(500, 365, CardDict[LetterToNum(PC.GetCard().GetNum())], PC.GetCard().GetSuit());
                         DiscardPilePic.SetCard(PC.GetCard());
                         BoardCards[PlaceInList.Item1].SetCard(CopyCard);
                         ChosenCard.Hide();
+                        //The old board card goes onto the pile while the picked up card slides into its place
+                        FlyToDiscard(PB.Location, CardBack(), oldTop);
+                        AnimateCard(takenFace, CardBack(), ChosenSpot(), PB.Location, null);
                         BeingMoved = false;
                         CardBeingMoved = "";
                         string WordCard = $"{CardDict[LetterToNum(BoardCards[PlaceInList.Item1].GetCard().GetNum())]}{BoardCards[PlaceInList.Item1].GetCard().GetSuit()}";
@@ -723,14 +907,19 @@ namespace NEA_Fully_Combined
                         TurnChange();
                     }
                 }
-                if (CardBeingMoved == "DrawPile")
-                { //If you are taking the draw pile card
+                if (CardBeingMoved == "DrawPile" && PC.GetPlayer() == Turn)
+                { //If you are taking the draw pile card (it can only replace one of your own cards)
+                    Image oldTop = DiscardPilePic.GetPicture().Image;
+                    Image takenFace = ChosenCard.Image;
                     DiscardPilePic.SetPicture(500, 365, CardDict[LetterToNum(PC.GetCard().GetNum())], PC.GetCard().GetSuit());
                     DiscardPilePic.SetCard(PC.GetCard());
                     Card CopyCard = new Card();
                     CopyCard = testDeck.GetCard(cardPos - 1);
                     BoardCards[PlaceInList.Item1].SetCard(CopyCard);
                     ChosenCard.Hide();
+                    //The old board card goes onto the pile while the drawn card slides into its place
+                    FlyToDiscard(PB.Location, CardBack(), oldTop);
+                    AnimateCard(takenFace, CardBack(), ChosenSpot(), PB.Location, null);
                     BeingMoved = false;
                     CardBeingMoved = "";
                     string OnDiscard = $"{CardDict[LetterToNum(PC.GetCard().GetNum())]}{PC.GetCard().GetSuit()}";
@@ -768,18 +957,171 @@ namespace NEA_Fully_Combined
                 }
             }
         }
+        private int FirstExistingSlot(int player)
+        { //First card a player still has on the board, -1 if they have none left
+            for (int i = (player - 1) * 4; i < player * 4; i++)
+            {
+                if (BoardCards[i].GetExists() == true)
+                {
+                    return i;
+                }
+            }
+            return -1;
+        }
+        private int ValidOwnSlot(int index, int player)
+        { //Makes sure the AI only uses a card that is really its own and still on the board
+            if (index >= (player - 1) * 4 && index < player * 4 && BoardCards[index].GetExists() == true)
+            {
+                return index;
+            }
+            return FirstExistingSlot(player);
+        }
+        private bool ValidSwap(int first, int second)
+        { //Both cards must still be on the board and belong to different players
+            if (first < 0 || second < 0 || first >= BoardCards.Count || second >= BoardCards.Count) return false;
+            if (BoardCards[first].GetExists() == false || BoardCards[second].GetExists() == false) return false;
+            return BoardCards[first].GetPlayer() != BoardCards[second].GetPlayer();
+        }
+        private (int, int) SanitiseSwap((int, int) swap)
+        { //If the AI picked an illegal pair then a random legal pair is used instead, (-1, -1) if there isn't one
+            if (ValidSwap(swap.Item1, swap.Item2) == true)
+            {
+                return swap;
+            }
+            List<(int, int)> pairs = new List<(int, int)>();
+            for (int i = 0; i < BoardCards.Count; i++)
+            {
+                for (int j = i + 1; j < BoardCards.Count; j++)
+                {
+                    if (ValidSwap(i, j) == true)
+                    {
+                        pairs.Add((i, j));
+                    }
+                }
+            }
+            if (pairs.Count == 0)
+            {
+                return (-1, -1);
+            }
+            return pairs[random.Next(pairs.Count)];
+        }
+        private string PowerPrompt(string power)
+        { //Tells the player what to do after they discard a card with a power
+            if (power == "Look at one of your cards") return "Click one of your own cards to look at it";
+            if (power == "Look at opponents card") return "Click an opponent's card to look at it";
+            if (power == "Blind swap any two cards of players") return "Pick two cards belonging to different players to swap them";
+            if (power == "Look at any two cards and swap them") return "Pick two cards belonging to different players to look at and swap them";
+            return "";
+        }
+        private string Who()
+        { //Name of the player whose turn it is
+            return $"Player {Turn}";
+        }
+        private string SlotName(int boardIndex)
+        { //Each player has 4 cards made in the order top left, top right, bottom left, bottom right
+            switch (boardIndex % 4)
+            {
+                case 0: return "top-left";
+                case 1: return "top-right";
+                case 2: return "bottom-left";
+                default: return "bottom-right";
+            }
+        }
+        private string CardLabel(int boardIndex, int actingPlayer)
+        { //Describes a board card in words from the point of view of the player doing the action
+            int owner = boardIndex / 4 + 1;
+            string ownerText;
+            if (owner == 1) { ownerText = "your"; }
+            else if (owner == actingPlayer) { ownerText = "their own"; }
+            else { ownerText = $"Player {owner}'s"; }
+            return $"{ownerText} {SlotName(boardIndex)} card";
+        }
+        private string CardText(Card card)
+        { //For example Seven of Hearts
+            string suit = "";
+            switch (card.GetSuit())
+            {
+                case "S": suit = "Spades"; break;
+                case "C": suit = "Clubs"; break;
+                case "D": suit = "Diamonds"; break;
+                case "H": suit = "Hearts"; break;
+            }
+            return $"{CardDict[LetterToNum(card.GetNum())]} of {suit}";
+        }
+        private void ShowAction(string text, int player)
+        { //Shows what an opponent is doing in a banner, each opponent has their own colour
+            if (IsDisposed) return;
+            if (player == 2) { ActionLBL.BackColor = Color.LightSkyBlue; }
+            else if (player == 3) { ActionLBL.BackColor = Color.Khaki; }
+            else if (player == 4) { ActionLBL.BackColor = Color.LightPink; }
+            else { ActionLBL.BackColor = Color.White; }
+            ActionLBL.Text = text;
+            ActionLBL.Show();
+            ActionLBL.BringToFront();
+        }
+        private void ClearAction()
+        {
+            if (IsDisposed) return;
+            ActionLBL.Hide();
+        }
+        private async Task Pulse(int milliseconds, params PictureBox[] targets)
+        { //Makes the given cards swell and shrink so it is clear which cards are involved. Copies are used so the real cards never move
+            List<PictureBox> copies = new List<PictureBox>();
+            foreach (PictureBox target in targets)
+            {
+                PictureBox copy = new PictureBox();
+                copy.SizeMode = PictureBoxSizeMode.StretchImage;
+                copy.Image = target.Image;
+                copy.Size = target.Size;
+                copy.Location = target.Location;
+                Controls.Add(copy);
+                copy.BringToFront();
+                copies.Add(copy);
+            }
+            int pulses = Math.Max(1, milliseconds / 700);
+            System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < milliseconds)
+            {
+                if (IsDisposed) return;
+                double progress = watch.ElapsedMilliseconds / (double)milliseconds;
+                double scale = 1 + 0.3 * Math.Abs(Math.Sin(progress * Math.PI * pulses));
+                for (int i = 0; i < copies.Count; i++)
+                {
+                    int w = (int)(targets[i].Width * scale);
+                    int h = (int)(targets[i].Height * scale);
+                    copies[i].Size = new Size(w, h);
+                    copies[i].Location = new Point(targets[i].Left - (w - targets[i].Width) / 2, targets[i].Top - (h - targets[i].Height) / 2);
+                }
+                await Task.Delay(15);
+            }
+            foreach (PictureBox copy in copies)
+            {
+                Controls.Remove(copy);
+                copy.Dispose();
+            }
+        }
         private async void AITurn()
         {
+            ShowAction($"{Who()}'s turn - you can still match the discard pile!", Turn);
             await Task.Delay(3000); //Delay so player can try matching first
+            if (IsDisposed || GameEnded) return;
             Matching();
             bool TurnKnock = false;
             TurnKnock = CheckKnock();
+            if (TurnKnock == true)
+            {
+                ShowAction($"{Who()} knocks! Everyone gets one more turn.", Turn);
+            }
             await Task.Delay(2000); //Delay to update the turns left if neccesary
+            if (IsDisposed || GameEnded) return;
             if (TurnKnock == false) //If it hasn't knocked it can have a turn
             {
-                BestMoveAI();
+                await BestMoveAI(); //Waits for the whole move to finish before the next turn starts
+                if (IsDisposed || GameEnded) return;
             }
-            await Task.Delay(2000); //Updates the board before moving to next player
+            await Task.Delay(1500); //Lets the player read what happened
+            if (IsDisposed || GameEnded) return;
+            ClearAction();
             TurnChange();
         }
         private bool CheckKnock()
@@ -807,7 +1149,7 @@ namespace NEA_Fully_Combined
             }
             return false;
         }
-        private async void BestMoveAI()
+        private async Task BestMoveAI()
         {
             (string, string) Move = ("", "");
             int BoardCardNum = 0;
@@ -838,16 +1180,30 @@ namespace NEA_Fully_Combined
                 {
                     BoardCardNum = matrixP4.P4PosToNum(Move.Item2);
                 }
-                DiscardPilePic.GetPicture().BorderStyle = BorderStyle.Fixed3D;
-                BoardCards[BoardCardNum].GetPicture().BorderStyle = BorderStyle.Fixed3D;
-                await Task.Delay(2000);
+                int ownSlot = ValidOwnSlot(BoardCardNum, Turn);
+                if (ownSlot == -1)
+                { //Has no cards left on the board to swap with
+                    await AIDrawPileDiscard();
+                    return;
+                }
+                if (ownSlot != BoardCardNum)
+                { //The AI chose a card that isn't its own or that has been matched away so one of its real cards is used instead
+                    BoardCardNum = ownSlot;
+                    Move.Item2 = GetPlaceInList(BoardCards[BoardCardNum].GetPicture()).Item2;
+                }
+                ShowAction($"{Who()} takes the {CardText(DiscardPilePic.GetCard())} from the discard pile and swaps it with {CardLabel(BoardCardNum, Turn)}", Turn);
+                await Pulse(1400, DiscardPilePic.GetPicture(), BoardCards[BoardCardNum].GetPicture());
+                if (IsDisposed) return;
                 Card CopyCard = new Card();
                 CopyCard = DiscardPilePic.GetCard();
-                DiscardPilePic.GetPicture().BorderStyle = BorderStyle.None;
-                BoardCards[BoardCardNum].GetPicture().BorderStyle = BorderStyle.None;
+                Image oldTop = DiscardPilePic.GetPicture().Image;
                 DiscardPilePic.SetPicture(500, 365, CardDict[LetterToNum(BoardCards[BoardCardNum].GetCard().GetNum())], BoardCards[BoardCardNum].GetCard().GetSuit());
                 DiscardPilePic.SetCard(BoardCards[BoardCardNum].GetCard());
                 BoardCards[BoardCardNum].SetCard(CopyCard);
+                //The board card goes onto the pile while the old top card slides into its place
+                FlyToDiscard(BoardCards[BoardCardNum].GetPicture().Location, CardBack(), oldTop);
+                AnimateCard(oldTop, CardBack(), DiscardPilePic.GetPicture().Location, BoardCards[BoardCardNum].GetPicture().Location, null);
+                ShowAction($"{Who()} put the {CardText(DiscardPilePic.GetCard())} from {CardLabel(BoardCardNum, Turn)} onto the discard pile", Turn);
                 string PrevOnDiscard = $"{CardDict[LetterToNum(BoardCards[BoardCardNum].GetCard().GetNum())]}{BoardCards[BoardCardNum].GetCard().GetSuit()}";
                 string NowOnDiscard = $"{CardDict[LetterToNum(DiscardPilePic.GetCard().GetNum())]}{DiscardPilePic.GetCard().GetSuit()}";
 
@@ -861,7 +1217,7 @@ namespace NEA_Fully_Combined
             }
             else if (Move.Item1 == "Take Draw Pile and Discard")
             { //If it is a special card more is needed
-                AIDrawPileDiscard();
+                await AIDrawPileDiscard();
                 return;
             }
             else if (Move.Item1 == "Take Draw Pile and replace")
@@ -878,13 +1234,27 @@ namespace NEA_Fully_Combined
                 {
                     BoardCardNum = matrixP4.P4PosToNum(Move.Item2);
                 }
-                DrawPilePic.BorderStyle = BorderStyle.Fixed3D;
-                BoardCards[BoardCardNum].GetPicture().BorderStyle = BorderStyle.Fixed3D;
-                await Task.Delay(2000);
-                DrawPilePic.BorderStyle = BorderStyle.None;
-                BoardCards[BoardCardNum].GetPicture().BorderStyle = BorderStyle.None;
+                int ownSlot = ValidOwnSlot(BoardCardNum, Turn);
+                if (ownSlot == -1)
+                { //Has no cards left on the board to swap with
+                    await AIDrawPileDiscard();
+                    return;
+                }
+                if (ownSlot != BoardCardNum)
+                { //The AI chose a card that isn't its own or that has been matched away so one of its real cards is used instead
+                    BoardCardNum = ownSlot;
+                    Move.Item2 = GetPlaceInList(BoardCards[BoardCardNum].GetPicture()).Item2;
+                }
+                ShowAction($"{Who()} draws a card from the draw pile and swaps it with {CardLabel(BoardCardNum, Turn)}", Turn);
+                await Pulse(1400, DrawPilePic, BoardCards[BoardCardNum].GetPicture());
+                if (IsDisposed) return;
+                Image oldTop = DiscardPilePic.GetPicture().Image;
                 DiscardPilePic.SetPicture(500, 365, CardDict[LetterToNum(BoardCards[BoardCardNum].GetCard().GetNum())], BoardCards[BoardCardNum].GetCard().GetSuit());
                 DiscardPilePic.SetCard(BoardCards[BoardCardNum].GetCard());
+                //The board card goes onto the pile while the draw pile card slides into its place
+                FlyToDiscard(BoardCards[BoardCardNum].GetPicture().Location, CardBack(), oldTop);
+                AnimateCard(CardBack(), CardBack(), DrawPilePic.Location, BoardCards[BoardCardNum].GetPicture().Location, null);
+                ShowAction($"{Who()} put the {CardText(DiscardPilePic.GetCard())} from {CardLabel(BoardCardNum, Turn)} onto the discard pile", Turn);
                 Card CopyCard = new Card();
                 CopyCard = testDeck.GetCard(cardPos);
                 BoardCards[BoardCardNum].SetCard(CopyCard);
@@ -901,15 +1271,21 @@ namespace NEA_Fully_Combined
                 matrixP4.CardOnDiscardPile(OnDiscard);
             }
         }
-        private async void AIDrawPileDiscard()
+        private async Task AIDrawPileDiscard()
         { //Updates discard pile with the draw pile card
-            DrawPilePic.BorderStyle = BorderStyle.Fixed3D;
-            DiscardPilePic.GetPicture().BorderStyle = BorderStyle.Fixed3D;
-            await Task.Delay(3000);
+            ShowAction($"{Who()} draws a card from the draw pile and puts it on the discard pile", Turn);
+            await Pulse(1400, DrawPilePic, DiscardPilePic.GetPicture());
+            if (IsDisposed) return;
+            Image oldTop = DiscardPilePic.GetPicture().Image;
             DiscardPilePic.SetPicture(500, 365, CardDict[LetterToNum(testDeck.GetCardNum(cardPos))], testDeck.GetCardSuit(cardPos));
             DiscardPilePic.SetCard(testDeck.GetCard(cardPos));
-            DrawPilePic.BorderStyle = BorderStyle.None;
-            DiscardPilePic.GetPicture().BorderStyle = BorderStyle.None;
+            FlyToDiscard(DrawPilePic.Location, CardBack(), oldTop);
+            ShowAction($"{Who()} discarded the {CardText(DiscardPilePic.GetCard())}", Turn);
+            if (testDeck.GetCard(cardPos).GetPower() != null)
+            { //Gives the player time to read what was discarded before the power is used
+                await Task.Delay(1500);
+                if (IsDisposed) return;
+            }
             if (testDeck.GetCard(cardPos).GetCardScore() == 7 || testDeck.GetCard(cardPos).GetCardScore() == 8)
             { //If it is a 7 or 8 the AI chooses one of its own cards to check
                 int CardToHighlight = 0;
@@ -925,11 +1301,11 @@ namespace NEA_Fully_Combined
                 {
                     CardToHighlight = matrixP4.CheckOwnCard(BoardCards);
                 }
-                if (CardToHighlight != 0)
+                if (CardToHighlight != 0 && BoardCards[CardToHighlight].GetExists() == true)
                 { //So the player knows which card they checked
-                    BoardCards[CardToHighlight].GetPicture().BorderStyle = BorderStyle.Fixed3D;
-                    await Task.Delay(5000);
-                    BoardCards[CardToHighlight].GetPicture().BorderStyle = BorderStyle.None;
+                    ShowAction($"{Who()} looks at {CardLabel(CardToHighlight, Turn)}", Turn);
+                    await Pulse(2800, BoardCards[CardToHighlight].GetPicture());
+                    if (IsDisposed) return;
                 }
             }
             else if (testDeck.GetCard(cardPos).GetCardScore() == 9 || LetterToNum(testDeck.GetCard(cardPos).GetNum()) == 10)
@@ -947,9 +1323,12 @@ namespace NEA_Fully_Combined
                 {
                     CardToHighlight = matrixP4.CheckOpponentsCard(BoardCards);
                 } //Player can see what card they looked at
-                BoardCards[CardToHighlight].GetPicture().BorderStyle = BorderStyle.Fixed3D;
-                await Task.Delay(5000);
-                BoardCards[CardToHighlight].GetPicture().BorderStyle = BorderStyle.None;
+                if (BoardCards[CardToHighlight].GetExists() == true)
+                {
+                    ShowAction($"{Who()} looks at {CardLabel(CardToHighlight, Turn)}", Turn);
+                    await Pulse(2800, BoardCards[CardToHighlight].GetPicture());
+                    if (IsDisposed) return;
+                }
             }
             else if (LetterToNum(testDeck.GetCard(cardPos).GetNum()) == 11)
             { //If its a Jack then the AI can swap any two cards without looking at them
@@ -966,11 +1345,24 @@ namespace NEA_Fully_Combined
                 {
                     SwapPos = matrixP4.BlindSwap();
                 }
-                BoardCards[SwapPos.Item1].GetPicture().BorderStyle = BorderStyle.Fixed3D;
-                BoardCards[SwapPos.Item2].GetPicture().BorderStyle = BorderStyle.Fixed3D;
-                await Task.Delay(2000); //Player can see what card has been swapped
-                BoardCards[SwapPos.Item1].GetPicture().BorderStyle = BorderStyle.None;
-                BoardCards[SwapPos.Item2].GetPicture().BorderStyle = BorderStyle.None;
+                SwapPos = SanitiseSwap(SwapPos); //Only two different players' cards that are still on the board can be swapped
+                bool swapPossible = SwapPos.Item1 != -1;
+                if (swapPossible == false)
+                {
+                    SwapPos = (0, 0);
+                    ShowAction($"{Who()} has no two cards they are allowed to swap", Turn);
+                    await Task.Delay(1500);
+                }
+                else
+                {
+                    ShowAction($"{Who()} swaps {CardLabel(SwapPos.Item1, Turn)} with {CardLabel(SwapPos.Item2, Turn)} without looking at them", Turn);
+                    await Pulse(2100, BoardCards[SwapPos.Item1].GetPicture(), BoardCards[SwapPos.Item2].GetPicture()); //Player can see what card has been swapped
+                }
+                if (IsDisposed) return;
+                if (swapPossible == true)
+                {
+                    SwapAnimation(BoardCards[SwapPos.Item1].GetPicture(), BoardCards[SwapPos.Item2].GetPicture());
+                }
                 PictureCard FirstCard = BoardCards[SwapPos.Item1];
                 int SecondCardPlayer = BoardCards[SwapPos.Item1].GetPlayer();
                 int FirstCardPlayer = BoardCards[SwapPos.Item2].GetPlayer();
@@ -1003,11 +1395,24 @@ namespace NEA_Fully_Combined
                 {
                     SwapPos = matrixP4.SeenSwap(BoardCards);
                 }
-                BoardCards[SwapPos.Item1].GetPicture().BorderStyle = BorderStyle.Fixed3D;
-                BoardCards[SwapPos.Item2].GetPicture().BorderStyle = BorderStyle.Fixed3D;
-                await Task.Delay(2000);
-                BoardCards[SwapPos.Item1].GetPicture().BorderStyle = BorderStyle.None;
-                BoardCards[SwapPos.Item2].GetPicture().BorderStyle = BorderStyle.None;
+                SwapPos = SanitiseSwap(SwapPos); //Only two different players' cards that are still on the board can be swapped
+                bool swapPossible = SwapPos.Item1 != -1;
+                if (swapPossible == false)
+                {
+                    SwapPos = (0, 0);
+                    ShowAction($"{Who()} has no two cards they are allowed to swap", Turn);
+                    await Task.Delay(1500);
+                }
+                else
+                {
+                    ShowAction($"{Who()} looks at {CardLabel(SwapPos.Item1, Turn)} and {CardLabel(SwapPos.Item2, Turn)}, then swaps them", Turn);
+                    await Pulse(2100, BoardCards[SwapPos.Item1].GetPicture(), BoardCards[SwapPos.Item2].GetPicture());
+                }
+                if (IsDisposed) return;
+                if (swapPossible == true)
+                {
+                    SwapAnimation(BoardCards[SwapPos.Item1].GetPicture(), BoardCards[SwapPos.Item2].GetPicture());
+                }
                 PictureCard FirstCard = BoardCards[SwapPos.Item1];
                 int SecondCardPlayer = BoardCards[SwapPos.Item1].GetPlayer();
                 int FirstCardPlayer = BoardCards[SwapPos.Item2].GetPlayer();
@@ -1030,7 +1435,7 @@ namespace NEA_Fully_Combined
             matrixP2.CardOnDiscardPile(OnDiscard);
             matrixP3.CardOnDiscardPile(OnDiscard);
             matrixP4.CardOnDiscardPile(OnDiscard);
-            await Task.Delay(2000); //Allows player to take in the changes
+            await Task.Delay(500); //Allows player to take in the changes (AITurn adds more time afterwards)
         }
         private (int, string) GetPlaceInList(PictureBox PB)
         {

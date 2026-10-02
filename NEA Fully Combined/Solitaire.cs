@@ -27,6 +27,9 @@ namespace NEA_Fully_Combined
         Button Undo = new Button();
         Label ScoreLBL = new Label();
         Label HowToPlayLBL = new Label();
+        Button BackBTN = new Button();
+        bool animating = false; // True while a card is sliding, so clicks are ignored until it lands
+        Image cardBackImg;
         public Solitaire()
         {
             InitializeComponent();
@@ -76,31 +79,56 @@ namespace NEA_Fully_Combined
                 "When there are no more avaliable moves the game will end (This includes the draw pile). The number of cards you have left on the board at the end " +
                 "is added to your score.";
             Controls.Add(HowToPlayLBL);
+            BackBTN.Location = new Point(800, 55);
+            BackBTN.Size = new Size(90, 35);
+            BackBTN.BackColor = Color.LightGray;
+            BackBTN.Text = "Back";
+            BackBTN.Click += new EventHandler(BackBTN_Click);
+            Controls.Add(BackBTN);
             //FormBorderStyle = FormBorderStyle.None;
+        }
+        private void BackBTN_Click(object sender, EventArgs e)
+        { //Closes this form, the main menu form is shown again when this happens
+            Close();
         }
         private void UndoBTN_Click(object sender, EventArgs e)
         {
+            if (animating) return; //Wait for the card that is currently moving
             if (DiscardPile.Count() == 1)
             { //If it is the starting discard pile card then it can't be undone so nothing happens
                 return;
             }
             else
             {
-                if (DiscardPile[DiscardPile.Count() - 1].GetPosition() > 35)
+                Card undone = DiscardPile[DiscardPile.Count() - 1];
+                Image undoneImage = DiscardPilePB.Image; //The card that is currently on top of the pile
+                bool backToDrawPile = undone.GetPosition() > 35;
+                Point destination;
+                if (backToDrawPile)
                 { //If the 'position' of the card is in the draw pile range then add it back into the deck and take it off the discard pile
-                    testDeck.AddCard(36, DiscardPile[DiscardPile.Count() - 1]);
+                    testDeck.AddCard(36, undone);
                     DiscardPile.RemoveAt(DiscardPile.Count() - 1);
-                    DiscardPilePB.Image = Image.FromFile($"{CardDict[LetterToNum(DiscardPile[DiscardPile.Count() - 1].GetNum())]}Of{DiscardPile[DiscardPile.Count() - 1].GetSuit()}.png");
+                    DrawPilePB.Show(); //The draw pile is hidden when its last card is taken so it needs to come back
+                    destination = DrawPilePB.Location;
                 }
                 else
-                { //If the 'position' of the card is on the board then it shows the PB which means it can be used again
-                    pictureBoxes[DiscardPile[DiscardPile.Count() - 1].GetPosition() - 1].Show();
+                { //If the 'position' of the card is on the board then it shows the PB which means it can be used again (once the card has slid back to it)
                     DiscardPile.RemoveAt(DiscardPile.Count() - 1);
-                    DiscardPilePB.Image = Image.FromFile($"{CardDict[LetterToNum(DiscardPile[DiscardPile.Count() - 1].GetNum())]}Of{DiscardPile[DiscardPile.Count() - 1].GetSuit()}.png");
+                    destination = pictureBoxes[undone.GetPosition() - 1].Location;
                 }
+                //The card underneath is now the top of the pile
+                DiscardPilePB.Image = Image.FromFile($"{CardDict[LetterToNum(DiscardPile[DiscardPile.Count() - 1].GetNum())]}Of{DiscardPile[DiscardPile.Count() - 1].GetSuit()}.png");
                 Discarded--; //One less card has been discarded as it is added back onto the board
                 score++;
                 ScoreLBL.Text = $"Score: {score}"; //Updates the label with the increased score
+                //The card slides back to where it came from (turning face down if it goes back to the draw pile)
+                AnimateCard(undoneImage, backToDrawPile ? CardBack() : undoneImage, DiscardPilePB.Location, destination, () =>
+                {
+                    if (backToDrawPile == false)
+                    {
+                        pictureBoxes[undone.GetPosition() - 1].Show();
+                    }
+                });
             }
 
         }
@@ -144,6 +172,7 @@ namespace NEA_Fully_Combined
         }
         private void pictureBox_Click(object sender, EventArgs e)
         {
+            if (animating) return; //Wait for the card that is currently moving
             PictureBox pb = sender as PictureBox;
             Discarded = DiscardPile.Count();
             int x = pb.Left;
@@ -175,43 +204,116 @@ namespace NEA_Fully_Combined
             { //If there is no error then the PB is hidden so it cannot be clicked again and it is added to the discard pile
                 pb.Hide();
                 DiscardPile.Add(testDeck.GetCard(move));
-                DiscardPilePB.Image = Image.FromFile($"{CardDict[LetterToNum(testDeck.GetCardNum(move))]}Of{testDeck.GetCardSuit(move)}.png");
                 Discarded++;
+                Image playedImage = Image.FromFile($"{CardDict[LetterToNum(testDeck.GetCardNum(move))]}Of{testDeck.GetCardSuit(move)}.png");
+                //The card slides from the board onto the discard pile and only becomes the top card when it lands
+                AnimateCard(playedImage, playedImage, pb.Location, DiscardPilePB.Location, () =>
+                {
+                    DiscardPilePB.Image = playedImage;
+                    CheckGameOver();
+                });
+                return;
             }
-            if (GameOver(testDeck, DiscardPile, Discarded, lastCard) == true)
-            { //Checks if game is over after every move
-                score += 52 - DiscardPile.Count();
-                MessageBox.Show($"GAME OVER Score: {score}");
-            }
+            CheckGameOver(); //Checks if game is over after every move
         }
         private void DrawPilePB_Click(object sender, EventArgs e)
         {
-
+            if (animating) return; //Wait for the card that is currently moving
             if (testDeck.Count() > 37)
             { //Adds the card in the 36 position in the deck onto the discard pile and removes it from the deck
                 testDeck.RemoveCard(35);
-                DiscardPilePB.Image = Image.FromFile($"{CardDict[LetterToNum(testDeck.GetCardNum(35))]}Of{testDeck.GetCardSuit(35)}.png");
+                Image drawnImage = Image.FromFile($"{CardDict[LetterToNum(testDeck.GetCardNum(35))]}Of{testDeck.GetCardSuit(35)}.png");
                 DiscardPile.Add(testDeck.GetCard(35));
                 Discarded++;
+                //The card slides from the draw pile to the discard pile, turning face up on the way
+                AnimateCard(CardBack(), drawnImage, DrawPilePB.Location, DiscardPilePB.Location, () =>
+                {
+                    DiscardPilePB.Image = drawnImage;
+                    CheckGameOver();
+                });
+                return;
             }
             else if (testDeck.Count() == 37)
             { //If it is the last card in draw pile then make it the draw pile cannot be seen
                 testDeck.RemoveCard(35);
-                DiscardPilePB.Image = Image.FromFile($"{CardDict[LetterToNum(testDeck.GetCardNum(35))]}Of{testDeck.GetCardSuit(35)}.png");
+                Image drawnImage = Image.FromFile($"{CardDict[LetterToNum(testDeck.GetCardNum(35))]}Of{testDeck.GetCardSuit(35)}.png");
                 DiscardPile.Add(testDeck.GetCard(35));
                 testDeck.RemoveCard(35);
                 DrawPilePB.Hide();
                 Discarded++;
+                AnimateCard(CardBack(), drawnImage, DrawPilePB.Location, DiscardPilePB.Location, () =>
+                {
+                    DiscardPilePB.Image = drawnImage;
+                    CheckGameOver();
+                });
+                return;
             }
             else
             {
                 DrawPilePB.Hide();
             }
+            CheckGameOver();
+        }
+        private void CheckGameOver()
+        {
             if (GameOver(testDeck, DiscardPile, Discarded, lastCard) == true)
             {
                 score += 52 - DiscardPile.Count();
                 MessageBox.Show($"GAME OVER Score: {score}");
             }
+        }
+        private Image CardBack()
+        { //Loads the back of the card once and reuses it
+            if (cardBackImg == null)
+            {
+                cardBackImg = Image.FromFile("CardBack.png");
+            }
+            return cardBackImg;
+        }
+        private void AnimateCard(Image startImage, Image endImage, Point from, Point to, Action onArrive)
+        { //Slides a temporary card from one point to another. If endImage is different to startImage the picture changes half way (a flip).
+            animating = true;
+            PictureBox flying = new PictureBox();
+            flying.Size = new Size(100, 150);
+            flying.SizeMode = PictureBoxSizeMode.StretchImage;
+            flying.Image = startImage;
+            flying.Location = from;
+            Controls.Add(flying);
+            flying.BringToFront();
+            const int duration = 300; //Milliseconds
+            System.Diagnostics.Stopwatch watch = System.Diagnostics.Stopwatch.StartNew();
+            System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+            timer.Interval = 15;
+            timer.Tick += (s, args) =>
+            {
+                if (IsDisposed)
+                { //Form was closed part way through
+                    timer.Stop();
+                    timer.Dispose();
+                    return;
+                }
+                double progress = Math.Min(1.0, watch.ElapsedMilliseconds / (double)duration);
+                double eased = 1 - Math.Pow(1 - progress, 3); //Starts fast and slows down as it lands
+                flying.Left = from.X + (int)((to.X - from.X) * eased);
+                flying.Top = from.Y + (int)((to.Y - from.Y) * eased);
+                if (progress >= 0.5 && flying.Image != endImage)
+                {
+                    flying.Image = endImage;
+                }
+                if (progress >= 1.0)
+                {
+                    timer.Stop();
+                    timer.Dispose();
+                    animating = false;
+                    if (onArrive != null)
+                    {
+                        onArrive();
+                    }
+                    Controls.Remove(flying);
+                    flying.Dispose();
+                }
+            };
+            timer.Start();
         }
         static bool GameOver(Deck deck, List<Card> DiscardPile, int Discarded, Card lastCard)
         {
