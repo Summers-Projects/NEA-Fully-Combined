@@ -507,7 +507,7 @@ namespace NEA_Fully_Combined
             if (drawn < 16)
             { //The draw pile can always be used while it has cards in it, it is tried last so it is saved for when it is needed
                 found[count] = -1;
-                count++;
+                count++; 
             }
         }
     }
